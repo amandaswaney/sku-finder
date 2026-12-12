@@ -112,7 +112,7 @@ fun HomeScreen(vm: ScanViewModel, onScan: () -> Unit) {
                     placeholder = { Text("e.g. INK-30-BU") },
                     singleLine = true,
                     isError = error != null,
-                    supportingText = { Text(error ?: "Add several at once with commas. Dashes and spaces don't matter.") },
+                    supportingText = { Text(error ?: "Add several at once with commas. Dashes and spaces don't matter. Part of a code works too.") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { add() }),
                     trailingIcon = { IconButton(onClick = { add() }, enabled = input.isNotBlank()) { Icon(Icons.Filled.Add, "Add SKU") } },
@@ -195,9 +195,12 @@ private fun FoundRow(vm: ScanViewModel, f: FoundItem, onClick: () -> Unit) {
                     thumb?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop) }
                 }
             },
-            headlineContent = { Text(f.sku, fontWeight = FontWeight.SemiBold) },
+            overlineContent = if (f.partial) ({ Text("Partial match", color = MaterialTheme.colorScheme.tertiary) }) else null,
+            headlineContent = {
+                Text(if (f.partial) "${f.seenText}  (searched ${f.sku})" else f.sku, fontWeight = FontWeight.SemiBold)
+            },
             supportingContent = {
-                Text(listOfNotNull(f.qty?.let { "Qty $it" }, "Read as \"${f.seenText}\"").joinToString(" · "))
+                Text(listOfNotNull(f.qty?.let { "Qty $it" }, if (f.partial) null else "Read as \"${f.seenText}\"").joinToString(" · "))
             },
             trailingContent = { Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(f.time))) },
         )
@@ -211,13 +214,14 @@ fun SnapshotDialog(vm: ScanViewModel, f: FoundItem, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(f.sku + (f.qty?.let { ", $it" } ?: "")) },
+        title = { Text((if (f.partial) "Partial match: ${f.seenText}" else f.sku) + (f.qty?.let { ", $it" } ?: "")) },
         text = {
             Column {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))) {
                     img?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
                 }
                 Spacer(Modifier.height(8.dp))
+                if (f.partial) Text("You searched for \"${f.sku}\"")
                 Text("Found at " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(f.time)))
             }
         },

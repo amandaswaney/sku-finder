@@ -16,12 +16,17 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
 data class OcrElement(val text: String, val box: Box?)
 data class OcrLine(val text: String, val box: Box?, val elements: List<OcrElement>, val confidence: Float = 1f)
 
-enum class MatchKind { EXACT, NEAR }
+/**
+ * EXACT: the whole printed code equals what was typed.
+ * PARTIAL: what was typed is a piece of a longer printed code (e.g. "30BU" inside "INK-30-BU").
+ * NEAR: one character off; shown as a hint only, never counted as found.
+ */
+enum class MatchKind { EXACT, PARTIAL, NEAR }
 
 data class MatchHit(
     val target: String,       // the SKU as the user typed it
     val kind: MatchKind,
-    val seenText: String,     // what the camera actually read
+    val seenText: String,     // what the camera actually read (for PARTIAL: the full printed code)
     val box: Box?,
     val qty: String?,
 )
@@ -47,7 +52,8 @@ object SkuNormalizer {
 }
 
 object SkuMatcher {
-    const val MIN_LENGTH = 4
+    /** Shortest typed SKU we search for. 3 so short pieces like "INK" work; these can match many cartons. */
+    const val MIN_LENGTH = 3
     const val NEAR_MIN_LENGTH = 6
 
     // These split tokens outright. Dashes, dots, slashes and underscores do not: they are part of a code,
@@ -124,9 +130,75 @@ object SkuMatcher {
                 }
             }
         }
-        val result = exact.values.map { it.copy(qty = findQty(lines, it.box)) }.toMutableList()
-        near.values.filter { it.target !in exact }.forEach { result += it }
+        val partial = LinkedHashMap<String, MatchHit>()
+        val pending = wanted.filter { it.first !in exact }
+        if (pending.isNotEmpty()) for (line in lines) findPartials(tokenize(line), pending, partial)
+
+        val result = (exact.values + partial.values).map { it.copy(qty = findQty(lines, it.box)) }.toMutableList()
+        near.values.filter { it.target !in exact && it.target !in partial }.forEach { result += it }
         return result
+    }
+
+    /**
+     * Partial matching: the typed SKU is a piece of a longer printed code. The piece must start and end on a
+     * segment boundary of the printed text: a dash/dot/space, the edge of a word, or a switch between letters
+     * and digits. For INK-30-BU that allows "INK", "INK30", "30BU", "30-BU", "BU" (too short, though), but
+     * not "NK30" or "K-30", and "INK" will not fire on the word "PINK".
+     */
+    private fun findPartials(tokens: List<Token>, wanted: List<Pair<String, String>>, out: MutableMap<String, MatchHit>) {
+        if (tokens.isEmpty()) return
+        val all = StringBuilder()
+        val bounds = HashSet<Int>()
+        val tokenAt = ArrayList<Int>() // token index of each char in [all]
+        tokens.forEachIndexed { ti, t ->
+            val start = all.length
+            bounds += start
+            var prevLetter: Boolean? = null
+            for (c0 in t.raw.uppercase()) {
+                val c = if (c0 == '|') 'I' else c0
+                val letter = c in 'A'..'Z'
+                if (!letter && c !in '0'..'9') { bounds += all.length; prevLetter = null; continue }
+                if (prevLetter != null && prevLetter != letter) bounds += all.length
+                all.append(SkuNormalizer.fuzzy(c.toString()))
+                tokenAt += ti
+                prevLetter = letter
+            }
+            // A label glued onto the code, e.g. "NOINK30BU": the end of the label counts as a boundary.
+            val f = all.substring(start)
+            labelPrefixes.firstOrNull { f.length > it.length && f.startsWith(it) }?.let { bounds += start + it.length }
+            bounds += all.length
+        }
+        val text = all.toString()
+        for ((target, tf) in wanted) {
+            if (target in out) continue
+            var from = 0
+            while (true) {
+                val at = text.indexOf(tf, from)
+                if (at < 0) break
+                from = at + 1
+                val end = at + tf.length
+                if (at !in bounds || end !in bounds) continue
+                // Widen to the whole printed code the match sits in, so the user sees what was really read.
+                var a = tokenAt[at]
+                var b = tokenAt[end - 1]
+                while (a > 0 && tokens[a].softBefore) a--
+                while (b < tokens.size - 1 && tokens[b].softAfter) b++
+                var box: Box? = null
+                val seen = StringBuilder()
+                for (k in a..b) {
+                    val t = tokens[k]
+                    if (seen.isNotEmpty() && !t.softBefore) seen.append(' ')
+                    seen.append(t.raw)
+                    box = when {
+                        box == null -> t.box
+                        t.box == null -> box
+                        else -> box.union(t.box)
+                    }
+                }
+                out[target] = MatchHit(target, MatchKind.PARTIAL, seen.toString(), box, null)
+                break
+            }
+        }
     }
 
     private fun stripLabel(span: String): String? {
