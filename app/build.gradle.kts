@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,14 +14,38 @@ android {
         applicationId = "app.skufinder"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2.0"
         // Phones only; drops the emulator (x86) copies of the OCR engine to halve the APK size.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    // One permanent release key, so every new APK installs over the last one and the in-app updater works.
+    // CI reads it from repository secrets; locally from keystore.properties (git-ignored).
+    val signing = Properties().apply {
+        rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }
+    fun secret(name: String): String? = System.getenv(name) ?: signing.getProperty(name)
+    val storeFilePath = secret("SIGNING_STORE_FILE")
+    signingConfigs {
+        if (storeFilePath != null && file(storeFilePath).exists()) create("release") {
+            storeFile = file(storeFilePath)
+            storePassword = secret("SIGNING_STORE_PASSWORD")
+            keyAlias = secret("SIGNING_KEY_ALIAS")
+            keyPassword = secret("SIGNING_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
         debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
             // Shrink the debug build too, so the sideloaded APK stays small.
             isMinifyEnabled = true
             isShrinkResources = true
@@ -31,7 +57,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {
