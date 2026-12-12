@@ -29,6 +29,8 @@ data class FoundItem(
     val qty: String?,
     val time: Long,
     val snapshot: File?,
+    /** True when what was typed is only part of the printed code; [seenText] holds the full code. */
+    val partial: Boolean = false,
 )
 
 data class FrameState(val lines: List<OcrLine> = emptyList(), val hits: List<MatchHit> = emptyList())
@@ -90,12 +92,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
         var confirmed: MatchHit? = null
         for (sku in active) {
-            val seen = hits.any { it.target == sku && it.kind == MatchKind.EXACT }
+            val seen = hits.any { it.target == sku && it.kind != MatchKind.NEAR }
             val h = history.getOrPut(sku) { ArrayDeque() }
             h.addLast(seen)
             while (h.size > 3) h.removeFirst()
             if (confirmed == null && seen && h.count { it } >= 2) {
-                confirmed = hits.first { it.target == sku && it.kind == MatchKind.EXACT }
+                confirmed = hits.first { it.target == sku && it.kind != MatchKind.NEAR }
             }
         }
         confirmed?.let { onConfirmed(it, snapshot()) }
@@ -115,7 +117,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val image = raw?.let { drawHighlight(it, hit.box) }
         val now = System.currentTimeMillis()
         val file = File(snapDir, "${hit.target.replace(Regex("[^A-Za-z0-9]"), "_")}_$now.jpg")
-        val item = FoundItem(now, hit.target, hit.seenText, hit.qty, now, if (image != null) file else null)
+        val item = FoundItem(
+            now, hit.target, hit.seenText, hit.qty, now, if (image != null) file else null,
+            partial = hit.kind == MatchKind.PARTIAL,
+        )
         val i = targets.indexOfFirst { it.sku == hit.target }
         if (i >= 0) targets[i] = targets[i].copy(foundAt = now)
         found.add(0, item)

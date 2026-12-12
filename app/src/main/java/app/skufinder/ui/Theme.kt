@@ -26,6 +26,7 @@ private val Dark = darkColorScheme(
 object ScanColors {
     val Match = Color(0xFF00E676)
     val Near = Color(0xFFFFB300)
+    val Partial = Color(0xFF40C4FF)
     val Debug = Color(0xB3FFFFFF)
 }
 

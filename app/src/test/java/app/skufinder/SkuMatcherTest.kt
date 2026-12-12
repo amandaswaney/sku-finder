@@ -107,6 +107,54 @@ class SkuMatcherTest {
         assertEquals("5 PCS", exact(far + near, "AAA-111")[0].qty)
     }
 
+    // ---- Partial matching ----
+
+    private fun partial(lines: List<OcrLine>, t: String) =
+        SkuMatcher.findHits(lines, listOf(t)).filter { it.kind == MatchKind.PARTIAL }
+
+    @Test fun partialPiecesOfSampleSkuMatch() {
+        for (q in listOf("30-BU", "30BU", "INK30", "INK", "INK-30", "ink 30", "30bu")) {
+            val h = partial(carton(), q)
+            assertEquals("expected a partial hit for $q", 1, h.size)
+            assertEquals("INK-30-BU", h[0].seenText)
+            assertEquals("20 DOZ", h[0].qty)
+        }
+    }
+
+    @Test fun fullCodeIsExactNotPartial() {
+        val hits = SkuMatcher.findHits(carton(), listOf("INK-30-BU"))
+        assertEquals(listOf(MatchKind.EXACT), hits.map { it.kind })
+    }
+
+    @Test fun partialMustSitOnSegmentBoundaries() {
+        assertTrue(partial(carton(), "NK30").isEmpty())
+        assertTrue(partial(carton(), "K30B").isEmpty())
+        assertTrue(partial(listOf(line("PINK PAPER 500")), "INK").isEmpty())
+    }
+
+    @Test fun partialWorksWhenOcrSplitsTheCode() {
+        val h = partial(listOf(line("ITEM NO: INK - 30 - BU")), "30BU")
+        assertEquals(1, h.size)
+        assertEquals("INK-30-BU", h[0].seenText.replace(" ", ""))
+    }
+
+    @Test fun partialWithGluedLabel() {
+        assertEquals(1, partial(listOf(line("NOINK-30-BU")), "INK").size)
+    }
+
+    @Test fun partialToleratesLookalikes() {
+        assertEquals(1, partial(listOf(line("ITEM NO: 1NK-3O-8U")), "30BU").size)
+    }
+
+    @Test fun twoCharPiecesAreTooShort() {
+        assertTrue(SkuMatcher.findHits(carton(), listOf("BU", "30")).isEmpty())
+    }
+
+    @Test fun otherPartialDoesNotMatch() {
+        assertTrue(partial(carton(), "30RD").isEmpty())
+        assertTrue(partial(carton(), "INK31").isEmpty())
+    }
+
     @Test fun oneEdit() {
         assertTrue(SkuMatcher.withinOneEdit("ABCDE", "ABCDE"))
         assertTrue(SkuMatcher.withinOneEdit("ABCDE", "ABXDE"))

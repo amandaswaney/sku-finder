@@ -243,15 +243,23 @@ private fun CameraScanner(vm: ScanViewModel, onClose: () -> Unit) {
         Dialog(onDismissRequest = { vm.dismissAlert() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.padding(16.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.padding(20.dp)) {
+                    val partial = a.hit.kind == MatchKind.PARTIAL
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CheckCircle, null, tint = ScanColors.Match, modifier = Modifier.size(32.dp))
+                        Icon(Icons.Filled.CheckCircle, null, tint = if (partial) ScanColors.Partial else ScanColors.Match, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Found", style = MaterialTheme.typography.headlineSmall)
+                        Text(if (partial) "Partial match" else "Found", style = MaterialTheme.typography.headlineSmall)
                     }
                     Spacer(Modifier.size(8.dp))
-                    Text(a.hit.target, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                    Text(a.hit.qty?.let { "Qty $it" } ?: "Qty not read", style = MaterialTheme.typography.titleMedium)
-                    Text("Read as \"${a.hit.seenText}\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (partial) {
+                        // Lead with the code on the box: that's what the user needs to check.
+                        Text(a.hit.seenText, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text("Contains \"${a.hit.target}\", which you searched for. Check it's the right item.", style = MaterialTheme.typography.bodyMedium)
+                        Text(a.hit.qty?.let { "Qty $it" } ?: "Qty not read", style = MaterialTheme.typography.titleMedium)
+                    } else {
+                        Text(a.hit.target, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(a.hit.qty?.let { "Qty $it" } ?: "Qty not read", style = MaterialTheme.typography.titleMedium)
+                        Text("Read as \"${a.hit.seenText}\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     a.image?.let {
                         Spacer(Modifier.size(12.dp))
                         Image(
@@ -306,10 +314,18 @@ private fun Overlay(vm: ScanViewModel, debug: Boolean) {
         }
         frame.hits.forEach { h ->
             val b = h.box ?: return@forEach
-            val exact = h.kind == MatchKind.EXACT
-            val color = if (exact) ScanColors.Match else ScanColors.Near
-            drawBox(b, color, if (exact) 10f else 6f, dashed = !exact)
-            val label = if (exact) h.target + (h.qty?.let { "  ·  $it" } ?: "") else "Possible: ${h.target}"
+            val color = when (h.kind) {
+                MatchKind.EXACT -> ScanColors.Match
+                MatchKind.PARTIAL -> ScanColors.Partial
+                MatchKind.NEAR -> ScanColors.Near
+            }
+            drawBox(b, color, if (h.kind == MatchKind.NEAR) 6f else 10f, dashed = h.kind == MatchKind.NEAR)
+            val qty = h.qty?.let { "  ·  $it" } ?: ""
+            val label = when (h.kind) {
+                MatchKind.EXACT -> h.target + qty
+                MatchKind.PARTIAL -> "Partial: ${h.seenText}$qty"
+                MatchKind.NEAR -> "Possible: ${h.target}"
+            }
             labelPaint.color = Color.Black.toArgb()
             val w = labelPaint.measureText(label)
             val top = (b.top - 70f).coerceAtLeast(0f)
