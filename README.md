@@ -28,7 +28,7 @@ Amber dashed boxes mean "one character off": not counted as found, move closer. 
 - The SKU list, found history and settings survive the app being closed.
 
 ## Updates
-The download button on Home checks this repo's latest GitHub release and installs it (Android asks you to confirm). To publish one: bump `versionCode` / `versionName` in `app/build.gradle.kts`, merge, then push a tag such as `v1.2.0`. The Release workflow builds a signed APK and attaches it to a GitHub release.
+The download button on Home checks this repo's latest GitHub release and installs it (Android asks you to confirm). To publish one: bump `versionCode` / `versionName` in `app/build.gradle.kts` and merge to main. The Release workflow sees the new version, builds a signed APK and publishes it as a GitHub release (it can also be run by hand from the Actions tab).
 
 Release signing needs four repository secrets: `SIGNING_KEYSTORE_B64` (the keystore, base64), `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. Never commit the keystore. Every release must be signed with the same key or phones will refuse the update.
 
