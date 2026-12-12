@@ -29,7 +29,12 @@ data class MatchHit(
     val seenText: String,     // what the camera actually read (for PARTIAL: the full printed code)
     val box: Box?,
     val qty: String?,
-)
+    /** True when the code sits on a line labelled ITEM / SKU / ART / MODEL..., i.e. most likely the product code. */
+    val labelled: Boolean = false,
+) {
+    /** Normalised full code, used to tell different cartons apart for open-ended partial searches. */
+    val code: String get() = SkuNormalizer.fuzzy(seenText)
+}
 
 object SkuNormalizer {
     /** Characters OCR commonly confuses; both sides are folded to the same canonical char. */
@@ -55,6 +60,9 @@ object SkuMatcher {
     /** Shortest typed SKU we search for. 3 so short pieces like "INK" work; these can match many cartons. */
     const val MIN_LENGTH = 3
     const val NEAR_MIN_LENGTH = 6
+    /** Searches shorter than this get a "may match many cartons" warning. */
+    const val SHORT_WARN_LENGTH = 5
+    private const val QTY_REACH_LINES = 6f
 
     // These split tokens outright. Dashes, dots, slashes and underscores do not: they are part of a code,
     // so "INK-30" can never match inside "INK-30-BU".
@@ -130,12 +138,18 @@ object SkuMatcher {
                 }
             }
         }
-        val partial = LinkedHashMap<String, MatchHit>()
+        // Partial: every distinct code per target (one search like "INK" can hit several cartons in view),
+        // product-code lines (ITEM NO etc.) first.
+        val partial = ArrayList<MatchHit>()
         val pending = wanted.filter { it.first !in exact }
-        if (pending.isNotEmpty()) for (line in lines) findPartials(tokenize(line), pending, partial)
+        if (pending.isNotEmpty()) for (line in lines) {
+            findPartials(tokenize(line), pending, labelLine.containsMatchIn(line.text.uppercase()), partial)
+        }
+        partial.sortByDescending { it.labelled }
+        val partialTargets = partial.map { it.target }.toSet()
 
-        val result = (exact.values + partial.values).map { it.copy(qty = findQty(lines, it.box)) }.toMutableList()
-        near.values.filter { it.target !in exact && it.target !in partial }.forEach { result += it }
+        val result = (exact.values + partial).map { it.copy(qty = findQty(lines, it.box)) }.toMutableList()
+        near.values.filter { it.target !in exact && it.target !in partialTargets }.forEach { result += it }
         return result
     }
 
@@ -145,7 +159,9 @@ object SkuMatcher {
      * and digits. For INK-30-BU that allows "INK", "INK30", "30BU", "30-BU", "BU" (too short, though), but
      * not "NK30" or "K-30", and "INK" will not fire on the word "PINK".
      */
-    private fun findPartials(tokens: List<Token>, wanted: List<Pair<String, String>>, out: MutableMap<String, MatchHit>) {
+    private val labelLine = Regex("(?<![A-Z])(ITEM|SKU|ART|ARTICLE|MODEL|STYLE|REF|PART|CAT|PRODUCT)(?![A-Z])")
+
+    private fun findPartials(tokens: List<Token>, wanted: List<Pair<String, String>>, labelled: Boolean, out: MutableList<MatchHit>) {
         if (tokens.isEmpty()) return
         val all = StringBuilder()
         val bounds = HashSet<Int>()
@@ -170,7 +186,6 @@ object SkuMatcher {
         }
         val text = all.toString()
         for ((target, tf) in wanted) {
-            if (target in out) continue
             var from = 0
             while (true) {
                 val at = text.indexOf(tf, from)
@@ -195,8 +210,9 @@ object SkuMatcher {
                         else -> box.union(t.box)
                     }
                 }
-                out[target] = MatchHit(target, MatchKind.PARTIAL, seen.toString(), box, null)
-                break
+                val hit = MatchHit(target, MatchKind.PARTIAL, seen.toString(), box, null, labelled)
+                if (out.none { it.target == target && it.code == hit.code }) out += hit
+                from = maxOf(from, end)
             }
         }
     }
@@ -249,7 +265,13 @@ object SkuMatcher {
         }
         if (cands.isEmpty()) return null
         if (near == null) return cands.first().value
-        return cands.minBy { c -> c.box?.let { hypot(it.cx - near.cx, it.cy - near.cy) } ?: Float.MAX_VALUE }.value
+        // Only trust a QTY printed on the same label: within a few text-lines' height of the code, so a
+        // neighbouring carton's quantity is never reported.
+        val reachY = near.height * QTY_REACH_LINES
+        val reachX = maxOf(near.right - near.left, near.height * 10f) * 1.5f
+        return cands
+            .filter { c -> c.box == null || (abs(c.box.cy - near.cy) <= reachY && abs(c.box.cx - near.cx) <= reachX) }
+            .minByOrNull { c -> c.box?.let { hypot(it.cx - near.cx, it.cy - near.cy) } ?: Float.MAX_VALUE }?.value
     }
 
     private fun clean(v: String): String {
